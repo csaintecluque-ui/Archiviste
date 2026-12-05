@@ -1,5 +1,10 @@
 # Nouveautés
 
+## 1.6.3
+- **Glisser un fichier du bureau vers Nemo ou une clé USB le copie enfin.** Jusqu'ici, Nemo prenait le fichier glissé depuis Archiviste pour un lien web : au lieu de le copier, il fabriquait un lanceur (`.desktop`) — et sur une clé USB, dont le format refuse le nom de ce lanceur, rien n'apparaissait du tout. Archiviste ne présente plus que la liste des fichiers : Nemo fait comme pour un glisser entre deux de ses fenêtres (copie vers une clé ou un autre disque, déplacement sur le même disque).
+- **Plusieurs fichiers glissés d'un coup vers une autre appli arrivent tous**, et non plus un seul (ou aucun) : le moteur d'affichage collait leurs adresses en une seule, illisible.
+- Rien ne change pour les glisser à l'intérieur d'Archiviste (bureau, fenêtre principale, de l'un vers l'autre).
+
 ## 1.6.2
 - **La colonne des raccourcis au bord de l'écran ne disparaît plus d'un coup.** Avant, le moindre mouvement de souris qui ne tombait pas pile sur la colonne la faisait partir en 0,15 s — y compris juste après son apparition, puisque la souris est alors contre le bord, à côté de la colonne. Maintenant elle reste tant que la souris est dans sa bande : contre le bord, sur la colonne ou un peu à côté, en montant ou en descendant. Elle s'efface quand tu t'éloignes franchement (après une demi-seconde, le temps de revenir si c'était un écart), quand tu cliques dans ton appli, ou quand tu choisis un raccourci.
 - **Elle apparaît un peu moins vite** (0,4 s contre le bord au lieu de 0,25 s) : passer par le bord de l'écran ne la fait plus surgir par accident.
