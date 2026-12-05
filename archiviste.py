@@ -42,7 +42,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import archives  # noqa: E402  (zip, tar, 7z… : archives.py, à côté)
 
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
 HOME = Path.home()
@@ -5123,6 +5123,11 @@ def drag_key(ctrl: bool) -> None:
     DRAG.update(ctrl=bool(ctrl), tc=time.time())
 
 
+def drag_paths() -> list[str]:
+    """Les fichiers notés pour le glisser en cours (vide s'ils datent de plus de 3 minutes)."""
+    return list(DRAG["paths"]) if time.time() - DRAG["t"] < 180 else []
+
+
 @route("POST", "/api/glisse")
 def r_drag_set(h, q, b):
     drag_set(b.get("paths") or [])
@@ -5132,7 +5137,7 @@ def r_drag_set(h, q, b):
 @route("GET", "/api/glisse")
 def r_drag_get(h, q, b):
     now = time.time()
-    return {"paths": list(DRAG["paths"]) if now - DRAG["t"] < 180 else [],
+    return {"paths": drag_paths(),
             "ctrl": DRAG["ctrl"] if now - DRAG["tc"] < 5 else None}  # None : pas d'info (hors de l'appli)
 
 

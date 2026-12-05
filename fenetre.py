@@ -425,6 +425,98 @@ class Surveillance:
 
 
 # ════════════════════════════════════════════════════════════════════
+#  Glisser un fichier d'Archiviste vers Nemo (ou une clé USB ouverte dans Nemo)
+# ════════════════════════════════════════════════════════════════════
+# WebKitGTK propose, en plus de text/uri-list, le format « _NETSCAPE_URL » (un lien web). Nemo le préfère
+# « pour les navigateurs » et, sans touche enfoncée, crée alors un lanceur .desktop au lieu de copier le
+# fichier ; sur une clé USB (FAT32), le nom de ce lanceur contient des « \ » interdits : rien n'apparaît.
+# On retire donc ce format de la liste dès le début du glisser, pour que Nemo prenne text/uri-list.
+# GTK 3 ne permet pas de changer cette liste : on la lit dans sa structure (gdkdndprivate.h, figée depuis
+# GTK 3.24), et on ne touche à rien si ce qu'on lit ne correspond pas exactement au glisser en cours.
+import ctypes  # noqa: E402
+
+
+class _GList(ctypes.Structure):
+    pass
+
+
+_GList._fields_ = [("data", ctypes.c_void_p), ("next", ctypes.c_void_p), ("prev", ctypes.c_void_p)]
+
+
+class _GdkDragContext(ctypes.Structure):  # début de struct _GdkDragContext
+    _fields_ = [("g_type_instance", ctypes.c_void_p), ("ref_count", ctypes.c_uint), ("qdata", ctypes.c_void_p),
+                ("protocol", ctypes.c_int), ("display", ctypes.c_void_p), ("is_source", ctypes.c_int),
+                ("source_window", ctypes.c_void_p), ("dest_window", ctypes.c_void_p),
+                ("drag_window", ctypes.c_void_p), ("targets", ctypes.c_void_p)]
+
+
+_LIBS: dict = {}
+
+
+def _libs() -> dict:
+    if not _LIBS:
+        gdk, glib = ctypes.CDLL("libgdk-3.so.0"), ctypes.CDLL("libglib-2.0.so.0")
+        gdk.gdk_atom_name.restype, gdk.gdk_atom_name.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+        glib.g_free.argtypes = [ctypes.c_void_p]
+        glib.g_list_delete_link.restype = ctypes.c_void_p
+        glib.g_list_delete_link.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        ctypes.pythonapi.PyCapsule_GetPointer.restype = ctypes.c_void_p
+        ctypes.pythonapi.PyCapsule_GetPointer.argtypes = [ctypes.py_object, ctypes.c_char_p]
+        _LIBS.update(gdk=gdk, glib=glib)
+    return _LIBS
+
+
+def _adresse(obj) -> int:
+    return ctypes.pythonapi.PyCapsule_GetPointer(obj.__gpointer__, None) or 0
+
+
+def retirer_lien_web(ctx) -> bool:
+    """Retire « _NETSCAPE_URL » des formats d'un glisser (X11) qui propose aussi text/uri-list.
+    Renvoie True si la liste a été modifiée."""
+    names = [t.name() for t in ctx.list_targets()]
+    if "_NETSCAPE_URL" not in names or "text/uri-list" not in names:
+        return False
+    if GdkX11 is None or not isinstance(ctx, GdkX11.X11DragContext):
+        return False  # sous Wayland, les formats sont déjà annoncés : rien à faire ici
+    libs = _libs()
+    c = _GdkDragContext.from_address(_adresse(ctx))
+    src = ctx.get_source_window()
+    if (not src or c.source_window != _adresse(src) or c.display != _adresse(src.get_display())
+            or c.protocol != int(ctx.get_protocol())):
+        return False  # la structure ne ressemble pas à celle attendue : on n'y touche pas
+    nodes, node = [], c.targets
+    while node:
+        g = _GList.from_address(node)
+        p = libs["gdk"].gdk_atom_name(g.data)
+        name = ctypes.string_at(p).decode("utf-8", "replace") if p else ""
+        if p:
+            libs["glib"].g_free(p)
+        nodes.append((node, name))
+        node = g.next
+    if [n for _, n in nodes] != names:
+        return False
+    head = c.targets
+    for node, name in nodes:
+        if name == "_NETSCAPE_URL":
+            head = libs["glib"].g_list_delete_link(head, node)
+    c.targets = head
+    return True
+
+
+def liste_fichiers_glisses(fournie: str) -> list[str] | None:
+    """WebKitGTK passe text/uri-list par son analyseur d'adresses, qui retire les retours à la ligne :
+    deux fichiers glissés deviennent « file:///a.txtfile:///b.txt ». Si c'est bien la liste des fichiers que
+    la page vient de noter (/api/glisse), renvoie leurs vraies adresses, une par fichier ; sinon None."""
+    paths = A.drag_paths()
+    if not paths:
+        return None
+    recue = urllib.parse.unquote(fournie).replace("\r", "").replace("\n", "")
+    if recue != "".join("file://" + p for p in paths):
+        return None
+    return [Gio.File.new_for_path(p).get_uri() for p in paths]
+
+
+# ════════════════════════════════════════════════════════════════════
 #  Comportement commun des fenêtres web
 # ════════════════════════════════════════════════════════════════════
 class VueWeb:
@@ -472,6 +564,25 @@ class VueWeb:
             traceback.print_exc()
         return False
 
+    def on_drag_begin(self, view, context) -> None:
+        """Un glisser part de la page : Nemo doit y voir des fichiers, pas un lien web (voir retirer_lien_web)."""
+        try:
+            retirer_lien_web(context)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+
+    def on_drag_data_get(self, view, context, selection, info, time_) -> None:
+        """Après WebKit : remet une adresse par fichier dans text/uri-list (voir liste_fichiers_glisses)."""
+        try:
+            if selection.get_target().name() != "text/uri-list":
+                return
+            data = selection.get_data()
+            uris = liste_fichiers_glisses(data.decode("utf-8", "replace") if data else "")
+            if uris:
+                selection.set_uris(uris)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+
     def setup_view(self, background: Gdk.RGBA) -> WebKit2.WebView:
         view = WebKit2.WebView.new_with_context(self.app.ctx)
         st = view.get_settings()
@@ -489,6 +600,8 @@ class VueWeb:
         view.connect("drag-motion", self.on_drag_motion)
         view.connect("drag-leave", self.on_drag_leave)
         view.connect("drag-drop", self.on_drag_drop)
+        view.connect("drag-begin", self.on_drag_begin)
+        view.connect_after("drag-data-get", self.on_drag_data_get)  # après WebKit, qui remplit d'abord
         self._drag_ctrl = None
         view.connect("create", self.on_create)
         view.connect("context-menu", self.on_context_menu)
